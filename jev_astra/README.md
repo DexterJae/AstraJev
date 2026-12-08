@@ -59,9 +59,8 @@ python tools/hier_closed_loop.py --task transfer --seed 7 --output runs/loop-tra
 # Meta-World, hierarchical subgoals; a chat model revises the largest move per decision
 python tools/metaworld_closed_loop.py --task shelf-place-v3 --seed 7 --output runs/loop-shelf-s7 --video
 
-# Meta-World, 21 primitives, with and without step-size revision
+# Meta-World, 21 primitives (the main experiment, see the next section)
 python tools/metaworld_primitives.py --task shelf-place-v3 --seed 0 --output runs/prim-shelf-s0 --video
-python tools/metaworld_primitives.py --task shelf-place-v3 --seed 0 --reviser none --output runs/prim-shelf-s0-fixed
 
 # Input ablation on the hierarchical trial (what Jev is allowed to read)
 python tools/run_hier_ablation.py --inputs sensors --provider jev --control-mode hierarchical \
@@ -70,6 +69,38 @@ python tools/run_hier_ablation.py --inputs sensors --provider jev --control-mode
 ```
 
 Every script explains its options at the top of the file and with `--help`.
+
+## The main experiment: 21 primitives, restricted inputs, revision after failure
+
+`tools/metaworld_primitives.py` on Meta-World `shelf-place-v3`:
+
+- At every step **Jev** picks one of 21 primitives: move the hand along ±X, ±Y or ±Z by the coarse,
+  medium or fine step (18 moves), open the fingers, close the fingers, or hold.
+- When an attempt fails, the failure record goes to the **reviser** (`gpt-6.1-sol`, reasoning effort
+  `high`). It returns three new step sizes in millimetres (start: 40 / 10 / 2) and the task is tried
+  again, up to `--max-attempts` times. The reviser cannot change the 21 options, Jev or the budgets.
+- `--reviser none` is the baseline: Jev alone, failed attempts repeated with the same step sizes.
+
+What Jev reads can be restricted:
+
+| Flag | Effect |
+| --- | --- |
+| `--option-conditions off` | each primitive is described by its motion only, without the "Use when ..." sentence |
+| `--axis-errors off` | no `x/y/z_error_mm` in the state; Jev gets the hand position and the target position only (needs `--option-conditions off`) |
+| `--subgoals off` | no subgoal call; a single Jev call per step picks the primitive from the task state |
+
+The comparison as it was run, 30 seeds per condition (8 processes in parallel):
+
+```bash
+mkdir -p runs_batch/prim/noerr-jev runs_batch/prim/noerr-sol
+for s in $(seq 0 29); do echo "none noerr-jev $s"; echo "chat noerr-sol $s"; done | xargs -P 8 -L 1 sh -c \
+  'python tools/metaworld_primitives.py --task shelf-place-v3 --seed $2 --reviser $0 \
+     --option-conditions off --axis-errors off --max-attempts 4 \
+     --output runs_batch/prim/$1/s$2 > runs_batch/prim/$1/log-s$2.txt 2>&1'
+```
+
+Leave out `--axis-errors off` for the "no condition sentences" variant, and both flags for the full-input variant.
+Each run folder holds `summary.json` (success, attempts, the step sizes of every attempt and the reviser's diagnosis).
 
 Browse the results (step tables, images, videos):
 
