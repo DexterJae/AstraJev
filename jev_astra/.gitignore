@@ -1,0 +1,11 @@
+.secrets/
+.venv/
+.venv-metaworld/
+__pycache__/
+*.egg-info/
+# Upstream simulator, cloned separately (see adaptive-steps/README.md)
+embodied-jev/
+# Run artefacts (logs, images, videos)
+runs/
+runs_batch/
+runs_repo/

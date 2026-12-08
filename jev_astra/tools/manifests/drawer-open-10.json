@@ -1,0 +1,58 @@
+{
+  "format": "embodied-jev-suite-v1",
+  "name": "metaworld-drawer-open-10",
+  "backend": "metaworld",
+  "split": "development",
+  "cases": [
+    {
+      "id": "drawer-open-v3-0",
+      "task": "drawer-open-v3",
+      "seed": 0
+    },
+    {
+      "id": "drawer-open-v3-1",
+      "task": "drawer-open-v3",
+      "seed": 1
+    },
+    {
+      "id": "drawer-open-v3-2",
+      "task": "drawer-open-v3",
+      "seed": 2
+    },
+    {
+      "id": "drawer-open-v3-3",
+      "task": "drawer-open-v3",
+      "seed": 3
+    },
+    {
+      "id": "drawer-open-v3-4",
+      "task": "drawer-open-v3",
+      "seed": 4
+    },
+    {
+      "id": "drawer-open-v3-5",
+      "task": "drawer-open-v3",
+      "seed": 5
+    },
+    {
+      "id": "drawer-open-v3-6",
+      "task": "drawer-open-v3",
+      "seed": 6
+    },
+    {
+      "id": "drawer-open-v3-7",
+      "task": "drawer-open-v3",
+      "seed": 7
+    },
+    {
+      "id": "drawer-open-v3-8",
+      "task": "drawer-open-v3",
+      "seed": 8
+    },
+    {
+      "id": "drawer-open-v3-9",
+      "task": "drawer-open-v3",
+      "seed": 9
+    }
+  ]
+}

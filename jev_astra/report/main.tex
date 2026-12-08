@@ -1,0 +1,332 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\dc}{\delta_{\mathrm{c}}}
+\newcommand{\dm}{\delta_{\mathrm{m}}}
+\newcommand{\df}{\delta_{\mathrm{f}}}
+\newcommand{\dmin}{\delta_{\min}}
+\newcommand{\dmax}{\delta_{\max}}
+\newcommand{\prim}[1]{\textsc{#1}}
+
+\title{Failure-Driven Step-Size Adaptation for\\Discrete Primitive Selection in Robot Manipulation}
+\author{Author Name} % TODO: authors and affiliation
+\date{\today}
+
+\begin{document}
+\maketitle
+
+% TODO: abstract, once the experiments are in.
+
+%======================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Foundation models are now used to control robot manipulators in two broad
+ways. Vision-language-action models map images and an instruction directly to
+continuous motor commands~\citep{brohan2023rt2,kim2024openvla}. They can express
+arbitrary motions, but they need robot training data and their outputs are hard
+to constrain. The second line of work keeps low-level control in conventional
+code and asks a language or vision-language model only to choose among a small
+set of predefined skills or to compose
+them~\citep{ahn2022saycan,liang2023code,huang2022inner}. A choice among known
+options is easy to validate, needs no robot-specific training, and can be made
+by models that are far smaller and faster than a generative model.
+
+Jev, a ``System One'' decision model, takes the second approach to its limit.
+It is not used to generate text. Given a state and a typed question, it returns one
+of the offered options together with a probability for every
+option~\citep{typesafe_systemone}. The open-source EmbodiedJev
+workbench~\citep{embodiedjev} uses such a model as a step-wise controller: at
+every step the model selects one of 21 fixed options, namely a translation of
+the gripper along $\pm x$, $\pm y$ or $\pm z$ by 40, 10 or 2\,mm, opening the
+gripper, closing it, or holding still. Code performs inverse kinematics and
+safety checks, the robot executes the option, and the model is queried again
+with a new observation.
+
+The weakness of this interface is that its step sizes are fixed in advance. The
+smallest step bounds the positioning precision: displacements that are not a
+combination of the three sizes cannot be reached, so a grasp that needs
+sub-step alignment can fail no matter how well the selector chooses. The
+largest step bounds the speed: covering a long distance with small steps
+consumes the step budget and one model call per step. Which sizes are
+appropriate depends on the object, the scene and the phase of the task, and a
+single hand-picked triple cannot be right everywhere. Letting the selector
+output a real-valued displacement would remove the restriction, but it would
+also give up what makes the discrete interface attractive, and the
+EmbodiedJev documentation notes, citing the model's provider, that precise
+arithmetic belongs in code and not in the model's
+outputs~\citep{embodiedjev}.
+
+We propose to keep the 21-way choice and instead make the \emph{magnitudes}
+behind the options adjustable by a second, slower model
+(Figure~\ref{fig:loop}). Our system has two nested loops. In the inner loop,
+Jev receives the task, the camera images and the robot state and selects one
+primitive per step. When an attempt fails, the outer loop passes a failure
+record, containing the task, images from before and after the attempt, the
+final robot state and the action history, to Astra, a general-purpose
+vision-language model~\citep{gpt6astra}. Astra does not act on the robot. It
+returns three new step sizes in millimetres, the primitive set is rebuilt with
+them, and the task is attempted again. Each decision of the selector therefore
+stays a cheap, verifiable choice among 21 options, while over attempts the step
+sizes range over a continuous interval. The intent is to recover some of the
+flexibility of continuous control without changing the selector or its
+interface. Using a model to explain a failure and correct the next attempt has
+been explored for plans and skills~\citep{huang2022inner,liu2023reflect}; here
+the correction targets the numeric parameters of the action space itself.
+
+This report makes the following contributions.
+\begin{itemize}
+  \item We formulate step-wise manipulation with a parameterised discrete
+        primitive set, in which a fast decision model selects primitives and a
+        vision-language model revises the primitive step sizes after a failed
+        attempt.
+  \item We implement the closed loop on top of EmbodiedJev, including direct
+        image input to the selector and explicit termination conditions for
+        both loops.
+  \item We define a fixed-step baseline that shares all other components,
+        as the reference for the experiments. % TODO: update when the experiments are written
+\end{itemize}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/closed_loop.pdf}
+  \caption{Overview. (A)~At every step Jev selects one of 21 primitives from
+  the task, the camera images and the robot state; code executes it and the
+  robot is observed again. (B)~When an attempt fails, Astra receives the
+  failure record and sets new step sizes for the primitive set, and the task
+  is retried. The values shown for the revision are illustrative.}
+  \label{fig:loop}
+\end{figure}
+
+%======================================================================
+\section{Method}
+\label{sec:method}
+
+\subsection{Problem setting}
+\label{sec:setting}
+
+A task is given as a natural-language instruction $\ell$. At step $t$ the
+system observes $o_t = (I_t, s_t)$, where $I_t$ is a set of RGB camera images
+and $s_t$ is the robot state: the position $p_t \in \mathbb{R}^3$ of the tool
+centre point (TCP) in the world frame, the gripper command (open or closed),
+and binary contact signals from the fingers. The orientation of the gripper is
+held fixed, pointing down. An \emph{attempt} is a sequence of at most $T$
+steps from a fixed initial state, and it succeeds when a physical success
+predicate on the scene holds. We allow up to $K$ attempts per task.
+
+\subsection{Parameterised primitive set}
+\label{sec:primitives}
+
+Let $\delta = (\dc, \dm, \df)$ be a coarse, a medium and a fine step size in
+millimetres, and let $e_x, e_y, e_z$ be the unit vectors of the world frame.
+The primitive set is
+\begin{equation}
+  \mathcal{A}(\delta) \;=\;
+  \bigl\{\, \pm\,\delta_j\, e_i \;:\; i \in \{x,y,z\},\; j \in \{\mathrm{c},\mathrm{m},\mathrm{f}\} \,\bigr\}
+  \;\cup\; \{\prim{open},\, \prim{close},\, \prim{hold}\},
+  \label{eq:primitives}
+\end{equation}
+which has $3 \cdot 2 \cdot 3 + 3 = 21$ elements for every $\delta$
+(Table~\ref{tab:primitives}). A move primitive translates the TCP by its
+displacement and leaves the gripper command unchanged; \prim{open} and
+\prim{close} change the gripper command without moving the TCP; \prim{hold}
+does nothing. With $\delta^{(0)} = (40, 10, 2)$\,mm,
+Eq.~\eqref{eq:primitives} is exactly the option set of the step-by-step mode
+of EmbodiedJev~\citep{embodiedjev}. The step sizes are constrained to
+\begin{equation}
+  \mathcal{D} \;=\; \bigl\{\, \delta \;:\; \dmin \le \df < \dm < \dc \le \dmax \,\bigr\},
+  \label{eq:constraint}
+\end{equation}
+so that the three sizes stay distinct and ordered and a single step stays
+within a safe range. Our implementation uses $\dmin = 0.5$\,mm and
+$\dmax = 60$\,mm.
+
+\begin{table}[t]
+  \centering
+  \caption{The 21 primitives. Only the three step sizes change between attempts.}
+  \label{tab:primitives}
+  \begin{tabular}{llr}
+    \toprule
+    Group & Options & Count \\
+    \midrule
+    Move    & $+x, -x, +y, -y, +z, -z$, each by $\dc$, $\dm$ or $\df$ & 18 \\
+    Gripper & \prim{open}, \prim{close} & 2 \\
+    Wait    & \prim{hold} & 1 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+At step $t$, a move whose target $p_t + \Delta$ lies outside the workspace box
+is not offered. It is neither clipped nor shortened, so every offered option
+means exactly what its description says. We write
+$\mathcal{A}_t(\delta) \subseteq \mathcal{A}(\delta)$ for the offered options.
+
+\subsection{Inner loop: primitive selection by Jev}
+\label{sec:inner}
+
+At each step we send Jev one \emph{Choice} question through the System One
+API~\citep{typesafe_systemone}. The request state contains the instruction
+$\ell$, the robot state $s_t$, the current step sizes $\delta$, the
+displacement of each offered move in metres, and a short history $h_t$ with the
+outcomes of the last six steps (selected option, whether it was executed, the
+measured TCP displacement, the gripper state, and the reason if it was
+rejected). The camera images $I_t$ are attached to the state as image assets.
+The options of the question are the elements of $\mathcal{A}_t(\delta)$, each
+with a one-line description such as ``Move $+X$ by 40\,mm''. Jev returns the
+selected option $a_t$, a probability for every option and a confidence value:
+\begin{equation}
+  a_t \;=\; \pi_{\mathrm{Jev}}\bigl(\ell,\, I_t,\, s_t,\, h_t,\, \mathcal{A}_t(\delta)\bigr).
+\end{equation}
+
+In EmbodiedJev the Jev connection receives text only, that is, object
+coordinates from the simulator or from a separate detector. We instead send
+the raw camera images and no object coordinates, using the image input of the
+System One API~\citep{typesafe_images}. This input is an opt-in feature that
+its provider does not yet describe as production-ready, and we treat its effect
+on selection quality as an empirical question.
+
+The selected primitive is executed by code, following EmbodiedJev. The
+controller solves damped least-squares inverse kinematics for the target
+$p_t + \Delta(a_t)$ and interpolates the joint command over a fixed duration
+(0.45\,s for a move). Before execution, the primitive is rehearsed on a copy of
+the simulation; if the arm would touch the table or an obstacle, or the target
+is unreachable, the primitive is rejected and the robot does not move. A
+rejected primitive is not replaced by another one. The rejection and its reason
+enter $h_{t+1}$, and Jev decides again. After every step the robot is observed
+anew, so the selector always acts on the measured outcome of its previous
+choice.
+
+An attempt ends in success when the success predicate of the task holds; for
+the pick-and-place tasks of EmbodiedJev this means that the object has rested
+on the destination for at least 0.4\,s, the gripper is open, and the TCP has
+retreated to a height of at least 0.17\,m. It ends in failure for one of four
+reasons $r$:
+\begin{itemize}
+  \item \emph{step budget exhausted}: $T$ primitives were used;
+  \item \emph{stalled}: the same primitive was selected three times in a row
+        and none of the three changed the TCP position or the contact state;
+  \item \emph{unsafe contact}: the arm touched the table or an obstacle during
+        execution despite the rehearsal;
+  \item \emph{selector error}: Jev could not be reached or returned an option
+        that was not offered.
+\end{itemize}
+
+\subsection{Outer loop: step-size revision by Astra}
+\label{sec:outer}
+
+Let attempt $k$ fail with reason $r^{(k)}$ under step sizes $\delta^{(k)}$. We
+assemble the failure record
+\begin{equation}
+  F_k \;=\; \Bigl(\ell,\; I^{(k)}_{0},\; I^{(k)}_{\mathrm{end}},\; s^{(k)}_{\mathrm{end}},\;
+               u^{(k)},\; h^{(k)}_{\mathrm{end}},\; r^{(k)},\; \delta^{(k)},\;
+               \bigl\{(\delta^{(j)}, r^{(j)})\bigr\}_{j<k}\Bigr),
+\end{equation}
+where $I^{(k)}_{0}$ and $I^{(k)}_{\mathrm{end}}$ are the camera images before
+and after the attempt, $s^{(k)}_{\mathrm{end}}$ is the final robot state,
+$u^{(k)}$ counts how often each primitive was selected, and
+$h^{(k)}_{\mathrm{end}}$ lists the outcomes of the last twelve steps. The step
+sizes and failure reasons of earlier attempts are included so that a
+combination that has already failed is not proposed again.
+
+Astra receives $F_k$ together with a fixed instruction that describes the 21
+primitives, states that only the three step sizes may be changed, and gives
+the constraint set $\mathcal{D}$. It answers with a short diagnosis and a
+proposal
+\begin{equation}
+  \delta^{(k+1)} \;=\; \mathrm{Astra}(F_k).
+\end{equation}
+The proposal is checked against Eq.~\eqref{eq:constraint}. A proposal outside
+$\mathcal{D}$ is rejected rather than clipped, because a silently altered value
+would no longer be the model's decision. The outer loop stops when an attempt
+succeeds, after $K$ attempts, when a proposal is invalid, or when Astra returns
+the step sizes that have just failed. Otherwise the primitive set
+$\mathcal{A}(\delta^{(k+1)})$ is built, the scene is reset to the same initial
+state, and the next attempt starts. Algorithm~\ref{alg:loop} summarises the
+procedure. Astra is called at most $K-1$ times per task, whereas Jev is called
+once per step.
+
+\begin{algorithm}[t]
+  \caption{Primitive selection with failure-driven step-size revision}
+  \label{alg:loop}
+  \begin{algorithmic}[1]
+    \Require instruction $\ell$, initial step sizes $\delta^{(0)}$, step budget $T$, attempt budget $K$
+    \For{$k = 0, \dots, K-1$}
+      \State reset the scene; observe $o_0 = (I_0, s_0)$; $h_0 \gets \emptyset$
+      \For{$t = 0, \dots, T-1$}
+        \State build the offered options $\mathcal{A}_t(\delta^{(k)})$ from $p_t$
+        \State $a_t \gets \pi_{\mathrm{Jev}}(\ell, I_t, s_t, h_t, \mathcal{A}_t(\delta^{(k)}))$
+        \State rehearse $a_t$; execute it if admissible, otherwise record the rejection
+        \State observe $o_{t+1}$; append the outcome to $h_{t+1}$
+        \If{the success predicate holds} \Return success \EndIf
+        \If{stalled or unsafe contact} \textbf{break} \EndIf
+      \EndFor
+      \If{$k = K-1$} \Return failure \EndIf
+      \State assemble the failure record $F_k$
+      \State $\delta^{(k+1)} \gets \mathrm{Astra}(F_k)$
+      \If{$\delta^{(k+1)} \notin \mathcal{D}$ or $\delta^{(k+1)} = \delta^{(k)}$} \Return failure \EndIf
+    \EndFor
+  \end{algorithmic}
+\end{algorithm}
+
+\subsection{Discussion: from a fixed grid to adjustable resolution}
+\label{sec:discussion}
+
+Consider motion along one axis. With step sizes $\delta$, the displacements
+reachable after any number of moves form the set
+\begin{equation}
+  L(\delta) \;=\; \bigl\{\, n_{\mathrm{c}}\dc + n_{\mathrm{m}}\dm + n_{\mathrm{f}}\df \;:\;
+                       n_{\mathrm{c}}, n_{\mathrm{m}}, n_{\mathrm{f}} \in \mathbb{Z} \,\bigr\}.
+\end{equation}
+For $\delta^{(0)} = (40, 10, 2)$\,mm this is the grid of multiples of 2\,mm, so
+a target can be missed by up to 1\,mm along each axis, independently of how
+the selector chooses. With fixed step sizes this grid is a property of the
+interface. In our loop it is a property of one attempt: the revision replaces
+$L(\delta^{(k)})$ by $L(\delta^{(k+1)})$, and since $\delta$ ranges over the
+continuous set $\mathcal{D}$, both the resolution of the grid and the largest
+single step can be moved to where the failed attempt indicates they should be.
+A smaller $\df$ refines the alignment that is possible near an object, and a
+larger $\dc$ reduces the number of steps and model calls needed to cover a
+distance.
+
+The design has two limitations that follow from its structure. First, the step
+sizes change only between attempts, so within one attempt control is as
+discrete as in the baseline, and the benefit depends on being able to retry
+the task. Second, the three sizes are shared by all axes and all phases of the
+task; a task that needs fine steps along one axis and coarse steps along
+another must trade them off within a single triple.
+
+\subsection{Implementation}
+\label{sec:implementation}
+
+We build on EmbodiedJev~\citep{embodiedjev}, which simulates a Franka Panda arm
+in MuJoCo~\citep{todorov2012mujoco} with three tabletop tasks (transfer of a
+cube into a tray, stacking, and transfer over a barrier) and an external and a
+wrist-mounted camera. We reuse its scenes, controller, safety rehearsal and
+success predicate, and replace its fixed option list by
+Eq.~\eqref{eq:primitives}. Jev is queried with one Choice question per step,
+with PNG images attached as request assets. Astra is queried through a chat
+completions interface with the failure record as JSON text and the before and
+after images, and must answer with a JSON object containing the diagnosis and
+the three step sizes. Unless stated otherwise we use
+$\delta^{(0)} = (40, 10, 2)$\,mm, $T = 80$ and $K = 4$. Setting the reviser
+aside ($K = 1$) yields the fixed-step baseline with otherwise identical
+components.
+
+%======================================================================
+% \section{Experiments}
+% \label{sec:experiments}
+% TODO
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\end{document}
