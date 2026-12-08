@@ -1,0 +1,33 @@
+{
+  "format": "embodied-jev-suite-v1",
+  "name": "metaworld-drawer-open",
+  "backend": "metaworld",
+  "split": "development",
+  "cases": [
+    {
+      "id": "drawer-open-v3-0",
+      "task": "drawer-open-v3",
+      "seed": 0
+    },
+    {
+      "id": "drawer-open-v3-1",
+      "task": "drawer-open-v3",
+      "seed": 1
+    },
+    {
+      "id": "drawer-open-v3-2",
+      "task": "drawer-open-v3",
+      "seed": 2
+    },
+    {
+      "id": "drawer-open-v3-3",
+      "task": "drawer-open-v3",
+      "seed": 3
+    },
+    {
+      "id": "drawer-open-v3-4",
+      "task": "drawer-open-v3",
+      "seed": 4
+    }
+  ]
+}

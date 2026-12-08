@@ -1,0 +1,58 @@
+{
+  "format": "embodied-jev-suite-v1",
+  "name": "shelf-place-10-19",
+  "backend": "metaworld",
+  "split": "development",
+  "cases": [
+    {
+      "id": "shelf-place-v3-10",
+      "task": "shelf-place-v3",
+      "seed": 10
+    },
+    {
+      "id": "shelf-place-v3-11",
+      "task": "shelf-place-v3",
+      "seed": 11
+    },
+    {
+      "id": "shelf-place-v3-12",
+      "task": "shelf-place-v3",
+      "seed": 12
+    },
+    {
+      "id": "shelf-place-v3-13",
+      "task": "shelf-place-v3",
+      "seed": 13
+    },
+    {
+      "id": "shelf-place-v3-14",
+      "task": "shelf-place-v3",
+      "seed": 14
+    },
+    {
+      "id": "shelf-place-v3-15",
+      "task": "shelf-place-v3",
+      "seed": 15
+    },
+    {
+      "id": "shelf-place-v3-16",
+      "task": "shelf-place-v3",
+      "seed": 16
+    },
+    {
+      "id": "shelf-place-v3-17",
+      "task": "shelf-place-v3",
+      "seed": 17
+    },
+    {
+      "id": "shelf-place-v3-18",
+      "task": "shelf-place-v3",
+      "seed": 18
+    },
+    {
+      "id": "shelf-place-v3-19",
+      "task": "shelf-place-v3",
+      "seed": 19
+    }
+  ]
+}

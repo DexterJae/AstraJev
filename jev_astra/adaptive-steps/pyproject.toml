@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adaptive-steps"
+version = "0.1.0"
+description = "Jev selects one of 21 motion primitives per step; Astra revises the step sizes after a failed attempt."
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.27,<1"]
+
+[project.optional-dependencies]
+# The MuJoCo environment comes from https://github.com/FBddcz/embodied-jev
+# (clone it and `pip install -e .` there); it is not on PyPI.
+test = ["pytest>=8,<9"]
+video = ["Pillow>=11,<13", "imageio-ffmpeg>=0.6,<1"]
+
+[project.scripts]
+adaptive-steps = "adaptive_steps.run:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
